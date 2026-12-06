@@ -172,6 +172,23 @@ func (collector *bareosMetrics) Collect(ch chan<- prometheus.Metric) {
 			} else {
 				collector.collectLastJob(ch, jobInfo, lastSuccessfulFullJob, "last_successful_full")
 			}
+
+			for _, selector := range []struct {
+				label  string
+				lookup func(*JobInfo) (*LastJob, error)
+			}{
+				{"last_consolidation", collector.connection.LastConsolidation},
+				{"last_successful_consolidation", collector.connection.LastSuccessfulConsolidation},
+			} {
+				if job, err := selector.lookup(&jobInfo); err != nil {
+					log.WithFields(log.Fields{
+						"job":    jobInfo,
+						"method": selector.label,
+					}).Error(err)
+				} else {
+					collector.collectLastJob(ch, jobInfo, job, selector.label)
+				}
+			}
 		}
 	}
 

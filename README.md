@@ -60,6 +60,12 @@ Labels:
   * `last`: The started job with the highest start time (queued jobs are reported by the queue metrics below)
   * `last_successful`: The job with the highest start time that terminated succesfully
   * `last_successful_full`: The job with the highest start time that terminated succesfully and is a full backup
+  * `last_consolidation`: The latest consolidation (VirtualFull started by a Consolidate job) of an always incremental job, successful or not
+  * `last_successful_consolidation`: The latest consolidation that terminated succesfully
+
+For the consolidation selectors, the start and end timestamps are the real schedule and end times of the
+VirtualFull: Bareos backdates the start and end time of a successful VirtualFull to those of the newest
+consolidated job. Jobs that were never consolidated have no consolidation metrics.
 
 A selector with no matching job (e.g. a job that never had a successful full backup) is not exported.
 Jobs without a fileset (consolidate, restore) are reported with `fileset=""`.
