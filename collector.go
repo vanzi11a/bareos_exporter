@@ -21,6 +21,9 @@ type bareosMetrics struct {
 	PoolBytes   *prometheus.Desc
 	PoolVolumes *prometheus.Desc
 
+	QueueJobs    *prometheus.Desc
+	ActiveJobAge *prometheus.Desc
+
 	connection *Connection
 }
 
@@ -93,6 +96,14 @@ func bareosCollector(conn *Connection) *bareosMetrics {
 			"Total volumes in a pool",
 			poolInfoLabelNames, nil,
 		),
+		QueueJobs: prometheus.NewDesc("bareos_queue_jobs",
+			"Jobs queued in the director (waiting) or started (running), from the catalog",
+			[]string{"state"}, nil,
+		),
+		ActiveJobAge: prometheus.NewDesc("bareos_active_job_age_seconds",
+			"Time a job spends waiting (since its schedule time) or running (since its start time)",
+			[]string{"jobname", "client", "state"}, nil,
+		),
 		connection: conn,
 	}
 }
@@ -111,6 +122,9 @@ func (collector *bareosMetrics) Describe(ch chan<- *prometheus.Desc) {
 
 	ch <- collector.PoolBytes
 	ch <- collector.PoolVolumes
+
+	ch <- collector.QueueJobs
+	ch <- collector.ActiveJobAge
 }
 
 func (collector *bareosMetrics) Collect(ch chan<- prometheus.Metric) {
@@ -174,9 +188,32 @@ func (collector *bareosMetrics) Collect(ch chan<- prometheus.Metric) {
 			ch <- prometheus.MustNewConstMetric(collector.PoolVolumes, prometheus.CounterValue, float64(poolInfo.Volumes), poolInfo.toLabels()...)
 		}
 	}
+
+	if queueStates, err := collector.connection.QueueStates(); err != nil {
+		log.WithFields(log.Fields{
+			"method": "QueueStates",
+		}).Error(err)
+	} else {
+		for _, state := range queueStates {
+			ch <- prometheus.MustNewConstMetric(collector.QueueJobs, prometheus.GaugeValue, float64(state.Jobs), state.State)
+		}
+	}
+
+	if activeJobs, err := collector.connection.ActiveJobs(); err != nil {
+		log.WithFields(log.Fields{
+			"method": "ActiveJobs",
+		}).Error(err)
+	} else {
+		for _, job := range activeJobs {
+			ch <- prometheus.MustNewConstMetric(collector.ActiveJobAge, prometheus.GaugeValue, float64(job.AgeSeconds), job.JobName, job.ClientName, job.State)
+		}
+	}
 }
 
 func (collector *bareosMetrics) collectLastJob(ch chan<- prometheus.Metric, jobInfo JobInfo, lastJob *LastJob, whichLabel string) {
+	if lastJob == nil {
+		return
+	}
 
 	labels := jobInfo.toLabels().newAppend(whichLabel)
 

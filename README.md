@@ -57,9 +57,29 @@ Labels:
 * `client`: Name of the client of the job
 * `fileset`: Name of the fileset of the job
 * `last_selector`: Selector used for determining the last job
-  * `last`: The job with the highest start time
+  * `last`: The started job with the highest start time (queued jobs are reported by the queue metrics below)
   * `last_successful`: The job with the highest start time that terminated succesfully
   * `last_successful_full`: The job with the highest start time that terminated succesfully and is a full backup
+
+A selector with no matching job (e.g. a job that never had a successful full backup) is not exported.
+Jobs without a fileset (consolidate, restore) are reported with `fileset=""`.
+
+### Metrics for the job queue
+
+The catalog only knows that a job is queued (status `C`, record created) or started (status `R`).
+Why a job waits (maximum concurrent jobs, priorities, a volume to mount...) is kept in the director's
+memory only, and a job blocked after it started, e.g. waiting for a new volume, stays `R`.
+
+Metrics:
+
+* `bareos_queue_jobs`: Number of jobs per `state`: `waiting` (queued, not started yet) or `running`. Both states are always exported.
+* `bareos_active_job_age_seconds`: Time a job spends in its `state`: since its schedule time when `waiting`, since its start time when `running`
+
+Labels of `bareos_active_job_age_seconds`:
+
+* `jobname`: Name of the job
+* `client`: Name of the client of the job
+* `state`: `waiting` or `running`
 
 ### Metrics for pools
 
@@ -85,6 +105,15 @@ Labels:
 | dbtype             | Database type (`mysql` or `pgx` for PostgreSQL)                                                                                                        | `pgx`         |
 | dsn                | Data source name understood by [go-sql-driver/mysql] or [jakec/pgx]                                                                                    | `postgres://` |
 | job-discovery-days | Number of days to look in the history to discover active jobs. Only jobs that have last run this number of days will be considered for data reporting. | 7             |
+
+## Time zone
+
+Bareos stores times in the director's local time without a time zone. With PostgreSQL, set the
+director's time zone on the connection, or the timestamps and ages will be off by its UTC offset:
+
+```
+-dsn 'postgres://user:password@host/bareos?timezone=Europe/Moscow'
+```
 
 ## TODO
 

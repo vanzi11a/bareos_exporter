@@ -40,3 +40,17 @@ type PoolInfo struct {
 	Prunable bool
 	Expired  bool
 }
+
+// QueueState models the number of jobs in a queue state (waiting or running)
+type QueueState struct {
+	State string
+	Jobs  int64
+}
+
+// ActiveJob models a waiting or running job
+type ActiveJob struct {
+	JobName    string
+	ClientName string
+	State      string
+	AgeSeconds int64
+}
