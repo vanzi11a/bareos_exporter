@@ -2,7 +2,6 @@
 
 [![CI](https://github.com/vanzi11a/bareos_exporter/actions/workflows/ci.yml/badge.svg)](https://github.com/vanzi11a/bareos_exporter/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/vanzi11a/bareos_exporter)](https://github.com/vanzi11a/bareos_exporter/releases/latest)
-[![Go Report Card](https://goreportcard.com/badge/github.com/vanzi11a/bareos_exporter)](https://goreportcard.com/report/github.com/vanzi11a/bareos_exporter)
 
 [Prometheus](https://github.com/prometheus) exporter for the [Bareos](https://www.bareos.com) backup system.
 
