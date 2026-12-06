@@ -1,0 +1,25 @@
+version: "2"
+
+linters:
+  enable:
+    - errorlint
+    - gosec
+    - misspell
+    - revive
+  settings:
+    errcheck:
+      exclude-functions:
+        # deferred Rows.Close: iteration errors are reported by Rows.Err
+        - (*database/sql.Rows).Close
+    revive:
+      rules:
+        # single package binary, no exported API
+        - name: exported
+          disabled: true
+        - name: package-comments
+          disabled: true
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports

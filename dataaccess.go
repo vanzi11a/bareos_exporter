@@ -2,18 +2,21 @@ package main
 
 import (
 	"database/sql"
-	"fmt"
+	"log/slog"
 	"time"
 
-	log "github.com/sirupsen/logrus"
+	_ "github.com/jackc/pgx/v5/stdlib" // registers the "pgx" database/sql driver
 )
 
-// Connection to database, and database specific queries
+// Connection to the Bareos catalog (PostgreSQL)
 type Connection struct {
 	db               *sql.DB
 	queries          *sqlQueries
 	jobDiscoveryDays int
 }
+
+// driverName is the database/sql driver registered by pgx/v5/stdlib.
+const driverName = "pgx"
 
 type sqlQueries struct {
 	JobList               string
@@ -32,55 +35,34 @@ type sqlQueries struct {
 	ActiveJobs                  string
 }
 
-var queries map[string]*sqlQueries = map[string]*sqlQueries{
-	"mysql": {
-		JobList:                     "SELECT j.Name, j.Type, j.ClientId, COALESCE(c.Name, ''), COALESCE(f.FileSet, ''), COUNT(*), SUM(j.JobBytes), SUM(j.JobFiles) FROM Job j LEFT JOIN Client c ON c.ClientId = j.ClientId LEFT JOIN FileSet f ON f.FileSetId = j.FileSetId GROUP BY j.Name, j.Type, j.ClientId, c.Name, f.FileSet HAVING MAX(j.SchedTime) >= ?",
-		LastJob:                     "SELECT j.JobStatus, j.JobBytes, j.JobFiles, j.JobErrors, j.StartTime, COALESCE(j.EndTime, NOW()) FROM Job j LEFT JOIN FileSet f ON f.FileSetId = j.FileSetId WHERE j.Name = ? AND j.ClientId = ? AND COALESCE(f.FileSet, '') = ? AND j.JobStatus <> 'C' ORDER BY j.StartTime IS NULL, j.StartTime DESC, j.JobId DESC LIMIT 1",
-		LastSuccessfulJob:           "SELECT j.JobStatus, j.JobBytes, j.JobFiles, j.JobErrors, j.StartTime, COALESCE(j.EndTime, NOW()) FROM Job j LEFT JOIN FileSet f ON f.FileSetId = j.FileSetId WHERE j.Name = ? AND j.ClientId = ? AND COALESCE(f.FileSet, '') = ? AND j.JobStatus <> 'C' AND j.JobStatus IN('T', 'W') ORDER BY j.StartTime IS NULL, j.StartTime DESC, j.JobId DESC LIMIT 1",
-		LastSuccessfulFullJob:       "SELECT j.JobStatus, j.JobBytes, j.JobFiles, j.JobErrors, j.StartTime, COALESCE(j.EndTime, NOW()) FROM Job j LEFT JOIN FileSet f ON f.FileSetId = j.FileSetId WHERE j.Name = ? AND j.ClientId = ? AND COALESCE(f.FileSet, '') = ? AND j.JobStatus <> 'C' AND j.JobStatus IN('T', 'W') AND j.Level = 'F' ORDER BY j.StartTime IS NULL, j.StartTime DESC, j.JobId DESC LIMIT 1",
-		LastConsolidation:           "SELECT j.JobStatus, j.JobBytes, j.JobFiles, j.JobErrors, j.SchedTime, COALESCE(j.RealEndTime, NOW()) FROM Job j LEFT JOIN FileSet f ON f.FileSetId = j.FileSetId WHERE j.Name = ? AND j.ClientId = ? AND COALESCE(f.FileSet, '') = ? AND j.JobStatus <> 'C' AND (j.Level = 'f' OR (j.Level = 'F' AND j.StartTime < j.SchedTime)) ORDER BY j.SchedTime DESC, j.JobId DESC LIMIT 1",
-		LastSuccessfulConsolidation: "SELECT j.JobStatus, j.JobBytes, j.JobFiles, j.JobErrors, j.SchedTime, COALESCE(j.RealEndTime, NOW()) FROM Job j LEFT JOIN FileSet f ON f.FileSetId = j.FileSetId WHERE j.Name = ? AND j.ClientId = ? AND COALESCE(f.FileSet, '') = ? AND j.JobStatus <> 'C' AND (j.Level = 'f' OR (j.Level = 'F' AND j.StartTime < j.SchedTime)) AND j.JobStatus IN('T', 'W') ORDER BY j.SchedTime DESC, j.JobId DESC LIMIT 1",
-		PoolInfo:                    "SELECT p.name, sum(m.volbytes) AS bytes, count(*) AS volumes, CASE WHEN m.mediaid NOT IN (SELECT DISTINCT MediaId FROM JobMedia) THEN 1 ELSE 0 END AS prunable, COALESCE(TIMESTAMPADD(SECOND, m.volretention, m.lastwritten) < NOW(), false) AS expired FROM Media m LEFT JOIN Pool p ON m.poolid = p.poolid GROUP BY p.name, prunable, expired",
-		JobStates:                   "SELECT JobStatus FROM Status",
-		QueueStates:                 "SELECT s.state, COUNT(j.JobId) FROM (SELECT 'C' AS code, 'waiting' AS state UNION ALL SELECT 'R', 'running') s LEFT JOIN Job j ON j.JobStatus = s.code GROUP BY s.state",
-		ActiveJobs:                  "SELECT j.Name, COALESCE(c.Name, ''), CASE j.JobStatus WHEN 'C' THEN 'waiting' ELSE 'running' END AS state, TIMESTAMPDIFF(SECOND, MIN(CASE j.JobStatus WHEN 'C' THEN j.SchedTime ELSE j.StartTime END), NOW()) FROM Job j LEFT JOIN Client c ON c.ClientId = j.ClientId WHERE j.JobStatus IN ('C', 'R') GROUP BY 1, 2, 3",
-	},
-	"pgx": {
-		JobList:                     "SELECT j.Name, j.Type, j.ClientId, COALESCE(c.Name, ''), COALESCE(f.FileSet, ''), COUNT(*), SUM(j.JobBytes), SUM(j.JobFiles) FROM job j LEFT JOIN client c ON c.ClientId = j.ClientId LEFT JOIN fileset f ON f.FileSetId = j.FileSetId  GROUP BY j.Name, j.Type, j.ClientId, c.Name, f.FileSet HAVING MAX(j.SchedTime) >= $1",
-		LastJob:                     "SELECT j.JobStatus, j.JobBytes, j.JobFiles, j.JobErrors, j.StartTime::timestamptz, COALESCE(j.EndTime::timestamptz, NOW()) FROM job j LEFT JOIN fileset f ON f.FileSetId = j.FileSetId WHERE j.Name = $1 AND j.ClientId = $2 AND COALESCE(f.FileSet, '') = $3 AND j.JobStatus <> 'C' ORDER BY j.StartTime IS NULL, j.StartTime DESC, j.JobId DESC LIMIT 1",
-		LastSuccessfulJob:           "SELECT j.JobStatus, j.JobBytes, j.JobFiles, j.JobErrors, j.StartTime::timestamptz, COALESCE(j.EndTime::timestamptz, NOW()) FROM job j LEFT JOIN fileset f ON f.FileSetId = j.FileSetId WHERE j.Name = $1 AND j.ClientId = $2 AND COALESCE(f.FileSet, '') = $3 AND j.JobStatus <> 'C' AND j.JobStatus IN('T', 'W') ORDER BY j.StartTime IS NULL, j.StartTime DESC, j.JobId DESC LIMIT 1",
-		LastSuccessfulFullJob:       "SELECT j.JobStatus, j.JobBytes, j.JobFiles, j.JobErrors, j.StartTime::timestamptz, COALESCE(j.EndTime::timestamptz, NOW()) FROM job j LEFT JOIN fileset f ON f.FileSetId = j.FileSetId WHERE j.Name = $1 AND j.ClientId = $2 AND COALESCE(f.FileSet, '') = $3 AND j.JobStatus <> 'C' AND j.JobStatus IN('T', 'W') AND j.Level = 'F' ORDER BY j.StartTime IS NULL, j.StartTime DESC, j.JobId DESC LIMIT 1",
-		LastConsolidation:           "SELECT j.JobStatus, j.JobBytes, j.JobFiles, j.JobErrors, j.SchedTime::timestamptz, COALESCE(j.RealEndTime::timestamptz, NOW()) FROM job j LEFT JOIN fileset f ON f.FileSetId = j.FileSetId WHERE j.Name = $1 AND j.ClientId = $2 AND COALESCE(f.FileSet, '') = $3 AND j.JobStatus <> 'C' AND (j.Level = 'f' OR (j.Level = 'F' AND j.StartTime < j.SchedTime)) ORDER BY j.SchedTime DESC, j.JobId DESC LIMIT 1",
-		LastSuccessfulConsolidation: "SELECT j.JobStatus, j.JobBytes, j.JobFiles, j.JobErrors, j.SchedTime::timestamptz, COALESCE(j.RealEndTime::timestamptz, NOW()) FROM job j LEFT JOIN fileset f ON f.FileSetId = j.FileSetId WHERE j.Name = $1 AND j.ClientId = $2 AND COALESCE(f.FileSet, '') = $3 AND j.JobStatus <> 'C' AND (j.Level = 'f' OR (j.Level = 'F' AND j.StartTime < j.SchedTime)) AND j.JobStatus IN('T', 'W') ORDER BY j.SchedTime DESC, j.JobId DESC LIMIT 1",
-		PoolInfo:                    "SELECT p.name, sum(m.volbytes) AS bytes, count(m) AS volumes, (not exists(select * from jobmedia jm where jm.mediaid = m.mediaid)) AS prunable, COALESCE((m.lastwritten + (m.volretention * interval '1s')) < NOW(), false) as expired FROM media m LEFT JOIN pool p ON m.poolid = p.poolid GROUP BY p.name, prunable, expired",
-		JobStates:                   "SELECT JobStatus FROM status",
-		QueueStates:                 "SELECT s.state, COUNT(j.JobId) FROM (VALUES ('C', 'waiting'), ('R', 'running')) AS s(code, state) LEFT JOIN job j ON j.JobStatus = s.code GROUP BY s.state",
-		ActiveJobs:                  "SELECT j.Name, COALESCE(c.Name, ''), CASE j.JobStatus WHEN 'C' THEN 'waiting' ELSE 'running' END AS state, EXTRACT(EPOCH FROM NOW() - MIN(CASE j.JobStatus WHEN 'C' THEN j.SchedTime ELSE j.StartTime END)::timestamptz)::bigint FROM job j LEFT JOIN client c ON c.ClientId = j.ClientId WHERE j.JobStatus IN ('C', 'R') GROUP BY 1, 2, 3",
-	},
+var queries = sqlQueries{
+	JobList:                     "SELECT j.Name, j.Type, j.ClientId, COALESCE(c.Name, ''), COALESCE(f.FileSet, ''), COUNT(*), SUM(j.JobBytes), SUM(j.JobFiles) FROM job j LEFT JOIN client c ON c.ClientId = j.ClientId LEFT JOIN fileset f ON f.FileSetId = j.FileSetId  GROUP BY j.Name, j.Type, j.ClientId, c.Name, f.FileSet HAVING MAX(j.SchedTime) >= $1",
+	LastJob:                     "SELECT j.JobStatus, j.JobBytes, j.JobFiles, j.JobErrors, j.StartTime::timestamptz, COALESCE(j.EndTime::timestamptz, NOW()) FROM job j LEFT JOIN fileset f ON f.FileSetId = j.FileSetId WHERE j.Name = $1 AND j.ClientId = $2 AND COALESCE(f.FileSet, '') = $3 AND j.JobStatus <> 'C' ORDER BY j.StartTime IS NULL, j.StartTime DESC, j.JobId DESC LIMIT 1",
+	LastSuccessfulJob:           "SELECT j.JobStatus, j.JobBytes, j.JobFiles, j.JobErrors, j.StartTime::timestamptz, COALESCE(j.EndTime::timestamptz, NOW()) FROM job j LEFT JOIN fileset f ON f.FileSetId = j.FileSetId WHERE j.Name = $1 AND j.ClientId = $2 AND COALESCE(f.FileSet, '') = $3 AND j.JobStatus <> 'C' AND j.JobStatus IN('T', 'W') ORDER BY j.StartTime IS NULL, j.StartTime DESC, j.JobId DESC LIMIT 1",
+	LastSuccessfulFullJob:       "SELECT j.JobStatus, j.JobBytes, j.JobFiles, j.JobErrors, j.StartTime::timestamptz, COALESCE(j.EndTime::timestamptz, NOW()) FROM job j LEFT JOIN fileset f ON f.FileSetId = j.FileSetId WHERE j.Name = $1 AND j.ClientId = $2 AND COALESCE(f.FileSet, '') = $3 AND j.JobStatus <> 'C' AND j.JobStatus IN('T', 'W') AND j.Level = 'F' ORDER BY j.StartTime IS NULL, j.StartTime DESC, j.JobId DESC LIMIT 1",
+	LastConsolidation:           "SELECT j.JobStatus, j.JobBytes, j.JobFiles, j.JobErrors, j.SchedTime::timestamptz, COALESCE(j.RealEndTime::timestamptz, NOW()) FROM job j LEFT JOIN fileset f ON f.FileSetId = j.FileSetId WHERE j.Name = $1 AND j.ClientId = $2 AND COALESCE(f.FileSet, '') = $3 AND j.JobStatus <> 'C' AND (j.Level = 'f' OR (j.Level = 'F' AND j.StartTime < j.SchedTime)) ORDER BY j.SchedTime DESC, j.JobId DESC LIMIT 1",
+	LastSuccessfulConsolidation: "SELECT j.JobStatus, j.JobBytes, j.JobFiles, j.JobErrors, j.SchedTime::timestamptz, COALESCE(j.RealEndTime::timestamptz, NOW()) FROM job j LEFT JOIN fileset f ON f.FileSetId = j.FileSetId WHERE j.Name = $1 AND j.ClientId = $2 AND COALESCE(f.FileSet, '') = $3 AND j.JobStatus <> 'C' AND (j.Level = 'f' OR (j.Level = 'F' AND j.StartTime < j.SchedTime)) AND j.JobStatus IN('T', 'W') ORDER BY j.SchedTime DESC, j.JobId DESC LIMIT 1",
+	PoolInfo:                    "SELECT p.name, sum(m.volbytes) AS bytes, count(m) AS volumes, (not exists(select * from jobmedia jm where jm.mediaid = m.mediaid)) AS prunable, COALESCE((m.lastwritten + (m.volretention * interval '1s')) < NOW(), false) as expired FROM media m LEFT JOIN pool p ON m.poolid = p.poolid GROUP BY p.name, prunable, expired",
+	JobStates:                   "SELECT JobStatus FROM status",
+	QueueStates:                 "SELECT s.state, COUNT(j.JobId) FROM (VALUES ('C', 'waiting'), ('R', 'running')) AS s(code, state) LEFT JOIN job j ON j.JobStatus = s.code GROUP BY s.state",
+	ActiveJobs:                  "SELECT j.Name, COALESCE(c.Name, ''), CASE j.JobStatus WHEN 'C' THEN 'waiting' ELSE 'running' END AS state, EXTRACT(EPOCH FROM NOW() - MIN(CASE j.JobStatus WHEN 'C' THEN j.SchedTime ELSE j.StartTime END)::timestamptz)::bigint FROM job j LEFT JOIN client c ON c.ClientId = j.ClientId WHERE j.JobStatus IN ('C', 'R') GROUP BY 1, 2, 3",
 }
 
 // GetConnection opens a new db connection
-func GetConnection(databaseType string, connectionString string, jobDiscoveryDays int) (*Connection, error) {
-	selectedQueries := queries[databaseType]
-
-	if selectedQueries == nil {
-		return nil, fmt.Errorf("Unknown database type %s", databaseType)
-	}
-
-	db, err := sql.Open(databaseType, connectionString)
-
+func GetConnection(connectionString string, jobDiscoveryDays int) (*Connection, error) {
+	db, err := sql.Open(driverName, connectionString)
 	if err != nil {
 		return nil, err
 	}
 
-	err = db.Ping()
-	if err != nil {
+	if err = db.Ping(); err != nil {
+		_ = db.Close()
 		return nil, err
 	}
 
 	return &Connection{
 		db:               db,
-		queries:          selectedQueries,
+		queries:          &queries,
 		jobDiscoveryDays: jobDiscoveryDays,
 	}, nil
 }
@@ -88,7 +70,6 @@ func GetConnection(databaseType string, connectionString string, jobDiscoveryDay
 func (connection Connection) JobList() ([]JobInfo, error) {
 	date := time.Now().AddDate(0, 0, -connection.jobDiscoveryDays).Format("2006-01-02")
 	results, err := connection.execQuery(connection.queries.JobList, date)
-
 	if err != nil {
 		return nil, err
 	}
@@ -106,16 +87,13 @@ func (connection Connection) JobList() ([]JobInfo, error) {
 		jobs = append(jobs, jobInfo)
 	}
 
-	return jobs, nil
+	return jobs, results.Err()
 }
 
 func (connection Connection) execQuery(query string, args ...interface{}) (*sql.Rows, error) {
 	results, err := connection.db.Query(query, args...)
 	if err != nil {
-		log.WithFields(log.Fields{
-			"query": query,
-			"args":  args,
-		}).Error(err)
+		slog.Error("query failed", "query", query, "args", args, "err", err)
 	}
 	return results, err
 }
@@ -175,7 +153,6 @@ func (connection Connection) LastSuccessfulConsolidation(lookup *JobInfo) (*Last
 
 func (connection Connection) JobStates() ([]string, error) {
 	results, err := connection.execQuery(connection.queries.JobStates)
-
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +170,7 @@ func (connection Connection) JobStates() ([]string, error) {
 		states = append(states, state)
 	}
 
-	return states, nil
+	return states, results.Err()
 }
 
 type poolInfoState struct {
@@ -209,21 +186,30 @@ func (connection Connection) PoolInfo() ([]PoolInfo, error) {
 	defer results.Close()
 
 	var poolInfoList []PoolInfo
-
-	poolInfoStates := make(map[string][]poolInfoState)
-
 	for results.Next() {
 		var poolInfo PoolInfo
 		err = results.Scan(&poolInfo.Name, &poolInfo.Bytes, &poolInfo.Volumes, &poolInfo.Prunable, &poolInfo.Expired)
 		if err != nil {
 			return nil, err
 		}
+		poolInfoList = append(poolInfoList, poolInfo)
+	}
+	if err = results.Err(); err != nil {
+		return nil, err
+	}
+
+	return fillMissingPoolStates(poolInfoList), nil
+}
+
+// fillMissingPoolStates adds empty entries so that every pool has all four
+// prunable/expired combinations.
+func fillMissingPoolStates(poolInfoList []PoolInfo) []PoolInfo {
+	poolInfoStates := make(map[string][]poolInfoState)
+	for _, poolInfo := range poolInfoList {
 		poolInfoStates[poolInfo.Name] = append(poolInfoStates[poolInfo.Name], poolInfoState{
 			Prunable: poolInfo.Prunable,
 			Expired:  poolInfo.Expired,
 		})
-
-		poolInfoList = append(poolInfoList, poolInfo)
 	}
 
 	for poolName, states := range poolInfoStates {
@@ -239,7 +225,7 @@ func (connection Connection) PoolInfo() ([]PoolInfo, error) {
 		}
 	}
 
-	return poolInfoList, nil
+	return poolInfoList
 }
 
 var allPoolInfoStates []poolInfoState = []poolInfoState{
