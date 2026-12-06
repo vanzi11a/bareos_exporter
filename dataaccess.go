@@ -64,11 +64,10 @@ func GetConnection(databaseType string, connectionString string, jobDiscoveryDay
 	selectedQueries := queries[databaseType]
 
 	if selectedQueries == nil {
-		return nil, fmt.Errorf("Unknown database type %s", databaseType)
+		return nil, fmt.Errorf("unknown database type %s", databaseType)
 	}
 
 	db, err := sql.Open(databaseType, connectionString)
-
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +87,6 @@ func GetConnection(databaseType string, connectionString string, jobDiscoveryDay
 func (connection Connection) JobList() ([]JobInfo, error) {
 	date := time.Now().AddDate(0, 0, -connection.jobDiscoveryDays).Format("2006-01-02")
 	results, err := connection.execQuery(connection.queries.JobList, date)
-
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +173,6 @@ func (connection Connection) LastSuccessfulConsolidation(lookup *JobInfo) (*Last
 
 func (connection Connection) JobStates() ([]string, error) {
 	results, err := connection.execQuery(connection.queries.JobStates)
-
 	if err != nil {
 		return nil, err
 	}

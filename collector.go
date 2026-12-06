@@ -1,10 +1,11 @@
 package main
 
 import (
+	"strconv"
+
 	"github.com/prometheus/client_golang/prometheus"
 
 	log "github.com/sirupsen/logrus"
-	"strconv"
 )
 
 type bareosMetrics struct {
@@ -142,15 +143,13 @@ func (collector *bareosMetrics) Describe(ch chan<- *prometheus.Desc) {
 }
 
 func (collector *bareosMetrics) Collect(ch chan<- prometheus.Metric) {
-
-	var jobs, jobsErr = collector.connection.JobList()
+	jobs, jobsErr := collector.connection.JobList()
 
 	if jobsErr != nil {
 		log.WithFields(log.Fields{
 			"method": "JobList",
 		}).Error(jobsErr)
 	} else {
-
 		for _, jobInfo := range jobs {
 			ch <- prometheus.MustNewConstMetric(collector.TotalJobs, prometheus.CounterValue, float64(jobInfo.TotalCount), jobInfo.toLabels()...)
 			ch <- prometheus.MustNewConstMetric(collector.TotalBytes, prometheus.CounterValue, float64(jobInfo.TotalBytes), jobInfo.toLabels()...)
@@ -206,14 +205,13 @@ func (collector *bareosMetrics) Collect(ch chan<- prometheus.Metric) {
 		}
 	}
 
-	var poolInfoList, poolInfoErr = collector.connection.PoolInfo()
+	poolInfoList, poolInfoErr := collector.connection.PoolInfo()
 
 	if poolInfoErr != nil {
 		log.WithFields(log.Fields{
 			"method": "PoolInfo",
 		}).Error(poolInfoErr)
 	} else {
-
 		for _, poolInfo := range poolInfoList {
 			ch <- prometheus.MustNewConstMetric(collector.PoolBytes, prometheus.CounterValue, float64(poolInfo.Bytes), poolInfo.toLabels()...)
 			ch <- prometheus.MustNewConstMetric(collector.PoolVolumes, prometheus.CounterValue, float64(poolInfo.Volumes), poolInfo.toLabels()...)
@@ -254,7 +252,7 @@ func (collector *bareosMetrics) collectLastJob(ch chan<- prometheus.Metric, jobI
 	ch <- prometheus.MustNewConstMetric(collector.LastJobStartTimestamp, prometheus.CounterValue, float64(lastJob.JobStartDate.Unix()), labels...)
 	ch <- prometheus.MustNewConstMetric(collector.LastJobEndTimestamp, prometheus.CounterValue, float64(lastJob.JobEndDate.Unix()), labels...)
 
-	var bareosTerminationStates, bareosTerminationStatesErr = collector.connection.JobStates()
+	bareosTerminationStates, bareosTerminationStatesErr := collector.connection.JobStates()
 
 	if bareosTerminationStatesErr != nil {
 		log.WithFields(log.Fields{
@@ -263,7 +261,7 @@ func (collector *bareosMetrics) collectLastJob(ch chan<- prometheus.Metric, jobI
 		}).Error(bareosTerminationStatesErr)
 	} else {
 		for _, terminationState := range bareosTerminationStates {
-			var state = float64(0)
+			state := float64(0)
 			if lastJob != nil {
 				if terminationState == lastJob.JobStatus {
 					state = 1

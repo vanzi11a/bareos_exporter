@@ -4,6 +4,7 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -26,11 +27,10 @@ func main() {
 	flag.Parse()
 
 	connection, err := GetConnection(*databaseType, *databaseURL, *jobDiscoveryDays)
-
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer connection.Close()
+	defer func() { _ = connection.Close() }()
 	collector := bareosCollector(connection)
 	prometheus.MustRegister(collector)
 
@@ -38,5 +38,6 @@ func main() {
 	log.Info("Beginning to serve on port ", *exporterPort)
 
 	addr := fmt.Sprintf(":%d", *exporterPort)
-	log.Fatal(http.ListenAndServe(addr, nil))
+	server := &http.Server{Addr: addr, ReadHeaderTimeout: 10 * time.Second}
+	log.Fatal(server.ListenAndServe())
 }
