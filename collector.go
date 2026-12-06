@@ -24,7 +24,21 @@ type bareosMetrics struct {
 	QueueJobs    *prometheus.Desc
 	ActiveJobAge *prometheus.Desc
 
-	connection *Connection
+	connection catalog
+}
+
+// catalog is the data the collector reads from the Bareos catalog; implemented by Connection.
+type catalog interface {
+	JobList() ([]JobInfo, error)
+	LastJob(lookup *JobInfo) (*LastJob, error)
+	LastSuccessfulJob(lookup *JobInfo) (*LastJob, error)
+	LastSuccessfulFullJob(lookup *JobInfo) (*LastJob, error)
+	LastConsolidation(lookup *JobInfo) (*LastJob, error)
+	LastSuccessfulConsolidation(lookup *JobInfo) (*LastJob, error)
+	JobStates() ([]string, error)
+	PoolInfo() ([]PoolInfo, error)
+	QueueStates() ([]QueueState, error)
+	ActiveJobs() ([]ActiveJob, error)
 }
 
 type jobLabels []string
@@ -50,7 +64,7 @@ func (poolInfo PoolInfo) toLabels() jobLabels {
 	return jobLabels{poolInfo.Name, strconv.FormatBool(poolInfo.Prunable), strconv.FormatBool(poolInfo.Expired)}
 }
 
-func bareosCollector(conn *Connection) *bareosMetrics {
+func bareosCollector(conn catalog) *bareosMetrics {
 	return &bareosMetrics{
 		TotalJobs: prometheus.NewDesc("bareos_jobs_run",
 			"Total backup jobs for jobname",

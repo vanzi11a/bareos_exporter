@@ -209,21 +209,27 @@ func (connection Connection) PoolInfo() ([]PoolInfo, error) {
 	defer results.Close()
 
 	var poolInfoList []PoolInfo
-
-	poolInfoStates := make(map[string][]poolInfoState)
-
 	for results.Next() {
 		var poolInfo PoolInfo
 		err = results.Scan(&poolInfo.Name, &poolInfo.Bytes, &poolInfo.Volumes, &poolInfo.Prunable, &poolInfo.Expired)
 		if err != nil {
 			return nil, err
 		}
+		poolInfoList = append(poolInfoList, poolInfo)
+	}
+
+	return fillMissingPoolStates(poolInfoList), nil
+}
+
+// fillMissingPoolStates adds empty entries so that every pool has all four
+// prunable/expired combinations.
+func fillMissingPoolStates(poolInfoList []PoolInfo) []PoolInfo {
+	poolInfoStates := make(map[string][]poolInfoState)
+	for _, poolInfo := range poolInfoList {
 		poolInfoStates[poolInfo.Name] = append(poolInfoStates[poolInfo.Name], poolInfoState{
 			Prunable: poolInfo.Prunable,
 			Expired:  poolInfo.Expired,
 		})
-
-		poolInfoList = append(poolInfoList, poolInfo)
 	}
 
 	for poolName, states := range poolInfoStates {
@@ -239,7 +245,7 @@ func (connection Connection) PoolInfo() ([]PoolInfo, error) {
 		}
 	}
 
-	return poolInfoList, nil
+	return poolInfoList
 }
 
 var allPoolInfoStates []poolInfoState = []poolInfoState{
