@@ -63,6 +63,6 @@ When adding or changing metrics, also update the Metrics section of `README.md`.
 
 - `ci.yml` (PRs and main): golangci-lint, unit tests with `-race`, integration tests on PostgreSQL 14 and 18, `go build`, `goreleaser check`, Docker build.
 - `publish-docker.yaml`: edge image `ghcr.io/<repo>:main` + `sha-…` on pushes to main, from `Dockerfile`.
-- `release.yml`: release-please (`release-please-config.json`, `.release-please-manifest.json`) maintains the Release PR from conventional commits; when it is merged, GoReleaser (`.goreleaser.yaml`, `goreleaser.Dockerfile`) uploads binaries and pushes release images in the same workflow.
+- `release.yml`: release-please (`release-please-config.json`, `.release-please-manifest.json`) maintains the Release PR from conventional commits, authenticated as a GitHub App (`vars.RELEASE_APP_ID`, `secrets.RELEASE_APP_PRIVATE_KEY`) so CI runs on the Release PR; when it is merged, GoReleaser (`.goreleaser.yaml`, `goreleaser.Dockerfile`) uploads binaries and pushes release images in the same workflow.
 - Commit messages must be Conventional Commits (`feat:`, `fix:`, `feat!:`/`BREAKING CHANGE:` …) — they drive the version bump.
 - `dependabot.yml` updates Go modules, actions and the Docker base image weekly.
