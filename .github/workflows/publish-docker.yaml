@@ -1,7 +1,5 @@
 name: Publish Docker image
 on:
-  schedule:
-  - cron: '0 10 * * *' # everyday at 10am
   push:
     branches:
     - 'main'
@@ -51,6 +49,6 @@ jobs:
       with:
         context: .
         push: ${{ github.event_name != 'pull_request' }}
-        platforms: linux/amd64,linux/arm64,linux/arm/v8
+        platforms: linux/amd64,linux/arm64
         tags: ${{ steps.meta.outputs.tags }}
         labels: ${{ steps.meta.outputs.labels }}
