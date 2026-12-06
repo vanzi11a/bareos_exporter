@@ -1,17 +1,29 @@
-FROM golang as builder
-COPY . /go/src/github.com/roock/bareos_exporter
-WORKDIR /go/src/github.com/roock/bareos_exporter
-RUN go get -v .
-RUN CGO_ENABLED=0 GOOS=linux go build -a -installsuffix cgo -o bareos_exporter .
+# Local and edge builds (docker compose, publish-docker.yaml).
+# Release images are built by GoReleaser from goreleaser.Dockerfile.
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 
-FROM busybox:latest
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
 
-WORKDIR /bareos_exporter
-COPY --from=builder /go/src/github.com/roock/bareos_exporter/bareos_exporter bareos_exporter
+ARG TARGETOS TARGETARCH
+ARG VERSION=dev
+ARG REVISION=unknown
+RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath \
+    -ldflags "-s -w \
+      -X github.com/prometheus/common/version.Version=${VERSION} \
+      -X github.com/prometheus/common/version.Revision=${REVISION}" \
+    -o /bareos_exporter .
 
-ENTRYPOINT ["./bareos_exporter"]
-EXPOSE $port
+FROM gcr.io/distroless/static-debian12:nonroot
 
-LABEL org.opencontainers.image.source=https://github.com/roock/bareos_exporter
+COPY --from=builder /bareos_exporter /bareos_exporter
+
+EXPOSE 9625
+USER nonroot:nonroot
+ENTRYPOINT ["/bareos_exporter"]
+
+LABEL org.opencontainers.image.source=https://github.com/vanzi11a/bareos_exporter
 LABEL org.opencontainers.image.description="Bareos Exporter for Prometheus"
 LABEL org.opencontainers.image.licenses=MIT

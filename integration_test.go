@@ -82,7 +82,7 @@ func runIntegration(m *testing.M) int {
 
 func openTestConnection(t *testing.T, jobDiscoveryDays int) *Connection {
 	t.Helper()
-	conn, err := GetConnection("pgx", testDSN, jobDiscoveryDays)
+	conn, err := GetConnection(testDSN, jobDiscoveryDays)
 	if err != nil {
 		t.Fatalf("GetConnection: %v", err)
 	}
